@@ -1,6 +1,7 @@
 import { missing } from '../errors.js';
 import { lookupReceipt } from '../intake/receipts.js';
 import { publicIncident } from './incidents.js';
+import { explainingWorkForIncident, historicalWorkModes, loadWindow, publicWindow } from './work.js';
 
 function event(q, site, kind, id) {
   const row = q.get(`
@@ -33,6 +34,21 @@ function historicalPolicy(q, site, revision) {
   };
 }
 
+function workDecisionContext(q, site, row) {
+  const windowRow = loadWindow(q, site, row.work_window);
+  const authority = historicalWorkModes(q, site, row.mode_policy_rev);
+  return {
+    kind: 'decision-context',
+    certainty: row.work_certainty,
+    window: publicWindow(windowRow),
+    modeAuthority: {
+      revision: authority.doc.revision,
+      modes: authority.doc.modes,
+      cursor: authority.cursor,
+    },
+  };
+}
+
 export function caseFile(q, site, incidentId) {
   return q.read(() => {
     const row = q.get('SELECT * FROM incidents WHERE site = ? AND id = ?', site, incidentId);
@@ -46,15 +62,24 @@ export function caseFile(q, site, incidentId) {
         Boolean(closure) !== (row.closed_at !== null)) {
       throw new Error('Incident state and audit history disagree');
     }
+    const authority = historicalPolicy(q, site, row.policy_rev);
+    const openingReceipt = lookupReceipt(q, {
+      gateway: row.gateway,
+      epoch: row.open_epoch,
+      sequence: row.open_seq,
+    });
+    let work = null;
+    if (row.work_window) {
+      work = workDecisionContext(q, site, row);
+    } else {
+      work = explainingWorkForIncident(q, row);
+    }
     return {
       site,
       incident: publicIncident(row),
-      authority: historicalPolicy(q, site, row.policy_rev),
-      openingReceipt: lookupReceipt(q, {
-        gateway: row.gateway,
-        epoch: row.open_epoch,
-        sequence: row.open_seq,
-      }),
+      authority,
+      work,
+      openingReceipt,
       evidence: { opening, acknowledgement, closure },
     };
   });

@@ -88,6 +88,56 @@ export function matchRoute(service, method, url) {
     return { json: true, status: 200, run: (body) => service.acknowledge(match[1],
       parameter(match[2], 'incident', Number.MAX_SAFE_INTEGER, 1), body) };
   }
+  if (method === 'POST' &&
+      (match = /^\/v1\/sites\/([^/]+)\/(field-people|field-workers)$/.exec(path))) {
+    query(url, []);
+    return { json: true, status: 201, run: (body) => service.enrollFieldPerson(match[1], body) };
+  }
+  if (method === 'GET' &&
+      (match = /^\/v1\/sites\/([^/]+)\/(field-people|field-workers)$/.exec(path))) {
+    query(url, []);
+    return { status: 200, run: () => service.fieldPeople(match[1]) };
+  }
+  if (method === 'GET' &&
+      (match = /^\/v1\/sites\/([^/]+)\/(field-people|field-workers)\/([^/]+)$/.exec(path))) {
+    query(url, []);
+    return { status: 200, run: () => service.fieldPerson(match[1], match[3]) };
+  }
+  if ((method === 'PUT' || method === 'GET') &&
+      (match = /^\/v1\/sites\/([^/]+)\/work-modes$/.exec(path))) {
+    query(url, []);
+    return method === 'PUT'
+      ? { json: true, status: 200, run: (body) => service.publishWorkModes(match[1], body) }
+      : { status: 200, run: () => service.workModes(match[1]) };
+  }
+  if (method === 'POST' &&
+      (match = /^\/v1\/sites\/([^/]+)\/work-(windows|periods)$/.exec(path))) {
+    query(url, []);
+    return { json: true, status: 201, run: (body) => service.registerWorkWindow(match[1], body) };
+  }
+  if (method === 'GET' &&
+      (match = /^\/v1\/sites\/([^/]+)\/work-(windows|periods)$/.exec(path))) {
+    query(url, []);
+    return { status: 200, run: () => service.workWindows(match[1]) };
+  }
+  if (method === 'GET' &&
+      (match = /^\/v1\/sites\/([^/]+)\/work-(windows|periods)\/([^/]+)$/.exec(path))) {
+    query(url, []);
+    return { status: 200, run: () => service.workWindow(match[1], match[3]) };
+  }
+  if (method === 'POST' &&
+      (match = /^\/v1\/work-(evidence|reports|events)$/.exec(path))) {
+    query(url, []);
+    return { json: true, public: true, status: 200, run: (body) => service.submitWorkReports(body) };
+  }
+  if (method === 'POST' && path === '/v1/field-people') {
+    query(url, []);
+    return { json: true, status: 201, run: (body) => service.enrollFieldPersonGlobal(body) };
+  }
+  if (method === 'POST' && path === '/v1/field-workers') {
+    query(url, []);
+    return { json: true, status: 201, run: (body) => service.enrollFieldPersonGlobal(body) };
+  }
   if (method === 'GET' && (match = /^\/v1\/receipts\/([^/]+)\/([^/]+)\/([^/]+)$/.exec(path))) {
     query(url, []);
     const [, gateway, epoch, sequence] = match;

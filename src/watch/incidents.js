@@ -1,5 +1,6 @@
 import { appendAudit } from '../ledger/chain.js';
 import { fresh, hazards } from './policy.js';
+import { resolveWorkContext, withModeThresholds } from './context.js';
 
 function auditIncident(q, row, kind, now, reason = undefined) {
   const details = {
@@ -8,6 +9,12 @@ function auditIncident(q, row, kind, now, reason = undefined) {
     hazard: row.kind,
     policyRevision: row.policy_rev,
   };
+  if (row.work_window) {
+    details.workWindow = row.work_window;
+    details.workMode = row.work_mode;
+    details.modePolicyRevision = row.mode_policy_rev;
+    details.workCertainty = row.work_certainty;
+  }
   if (reason !== undefined) {
     details.reason = reason;
   }
@@ -26,15 +33,17 @@ export function closeGatewayIncidents(q, gateway, now, reason) {
   }
 }
 
-function open(q, policy, gateway, kind, reading, now) {
+function open(q, policy, gateway, kind, reading, now, work = null) {
   const row = q.get(`
-    INSERT INTO incidents(site, gateway, kind, policy_rev, open_at, open_epoch, open_seq, last_observed)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-  policy.id, gateway, kind, policy.policy_rev, now, reading.epoch, reading.sequence, reading.observed_at);
+    INSERT INTO incidents(site, gateway, kind, policy_rev, open_at, open_epoch, open_seq, last_observed,
+      work_window, work_mode, mode_policy_rev, work_certainty)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
+  policy.id, gateway, kind, policy.policy_rev, now, reading.epoch, reading.sequence, reading.observed_at,
+  work?.windowCode ?? null, work?.mode ?? null, work?.modePolicyRevision ?? null, work?.certainty ?? null);
   auditIncident(q, row, 'incident-opened', now);
 }
 
-export function evaluateReading(q, policy, gateway, reading, now) {
+export function evaluateReading(q, policy, gateway, reading, now, work = null) {
   const openRows = q.all('SELECT * FROM incidents WHERE gateway = ? AND closed_at IS NULL', gateway);
   const current = new Map(openRows.map((row) => [row.kind, row]));
   for (const { kind, active } of hazards(policy, reading)) {
@@ -42,15 +51,15 @@ export function evaluateReading(q, policy, gateway, reading, now) {
     if (row && !active) {
       close(q, row, now, 'normal-reading');
     } else if (!row && active) {
-      open(q, policy, gateway, kind, reading, now);
+      open(q, policy, gateway, kind, reading, now, work);
     } else if (row) {
       q.run('UPDATE incidents SET last_observed = ? WHERE id = ?', reading.observed_at, row.id);
     }
   }
 }
 
-export function applyReading(q, policy, data, now) {
-  if (!fresh(data.observedAt, policy.freshness_ms, now)) {
+export function applyReading(q, site, data, now) {
+  if (!fresh(data.observedAt, site.freshness_ms, now)) {
     return 'stale-observation';
   }
   const current = q.get('SELECT observed_at FROM latest WHERE gateway = ?', data.gateway);
@@ -63,7 +72,9 @@ export function applyReading(q, policy, data, now) {
     ON CONFLICT(gateway) DO UPDATE SET epoch = excluded.epoch, sequence = excluded.sequence,
     observed_at = excluded.observed_at, pressure = excluded.pressure, flow = excluded.flow
     RETURNING *`, data.gateway, data.epoch, data.sequence, data.observedAt, data.pressureKpa, data.flowLpm);
-  evaluateReading(q, policy, data.gateway, reading, now);
+  const work = resolveWorkContext(q, site, data.gateway, data.observedAt);
+  const policy = withModeThresholds(site, work);
+  evaluateReading(q, policy, data.gateway, reading, now, work);
   return null;
 }
 
@@ -79,7 +90,8 @@ export function reevaluateSite(q, policy, now) {
     closeGatewayIncidents(q, id, now, 'policy-changed');
     const reading = q.get('SELECT * FROM latest WHERE gateway = ?', id);
     if (reading && fresh(reading.observed_at, policy.freshness_ms, now)) {
-      evaluateReading(q, policy, id, reading, now);
+      const work = resolveWorkContext(q, policy, id, reading.observed_at);
+      evaluateReading(q, withModeThresholds(policy, work), id, reading, now, work);
     }
   }
 }
@@ -98,5 +110,9 @@ export function publicIncident(row) {
     acknowledgement: row.acknowledged_at === null ? null : {
       at: row.acknowledged_at, disposition: row.acknowledgement,
     },
+    workWindow: row.work_window ?? null,
+    workMode: row.work_mode ?? null,
+    modePolicyRevision: row.mode_policy_rev ?? null,
+    workCertainty: row.work_certainty ?? null,
   };
 }

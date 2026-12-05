@@ -4,13 +4,16 @@ import { createHttpServer, listenLocal } from './http/server.js';
 import { verifyPage } from './ledger/chain.js';
 import { createService } from './service.js';
 import { verifyReceipt } from './wire/evidence.js';
-import { signOutbox } from './wire/outbox.js';
+import { verifyWorkEvidence } from './wire/work-evidence.js';
+import { signOutbox, signWorkOutbox } from './wire/outbox.js';
 import { integer } from './wire/shape.js';
 
 const HELP = `fieldlink
   serve --database <file> [--port 8090]
   sign --input <outbox-file> --private-key <pkcs8-file>
+  sign-work --input <work-outbox-file> --private-key <pkcs8-file>
   verify-receipt --receipt <json-file> --key-record <json-file> --fingerprint <sha256>
+  verify-work --report <json-file> --person-record <json-file> --fingerprint <sha256>
   verify-audit --page <json-file> --anchor <cursor-file> [--target <cursor-file>]
 `;
 
@@ -75,6 +78,23 @@ function verifyRecordedPacket(args) {
   process.stdout.write(JSON.stringify(result) + '\n');
 }
 
+function verifyRecordedWork(args) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      report: { type: 'string' },
+      'person-record': { type: 'string' },
+      fingerprint: { type: 'string' },
+    },
+  });
+  if (!values.report || !values['person-record'] || !values.fingerprint) {
+    throw new Error('--report, --person-record and --fingerprint are required');
+  }
+  const result = verifyWorkEvidence(input(values.report), input(values['person-record']),
+    values.fingerprint);
+  process.stdout.write(JSON.stringify(result) + '\n');
+}
+
 try {
   const [command, ...args] = process.argv.slice(2);
   switch (command) {
@@ -84,8 +104,14 @@ try {
     case 'sign':
       process.stdout.write(JSON.stringify(signOutbox(args)) + '\n');
       break;
+    case 'sign-work':
+      process.stdout.write(JSON.stringify(signWorkOutbox(args)) + '\n');
+      break;
     case 'verify-receipt':
       verifyRecordedPacket(args);
+      break;
+    case 'verify-work':
+      verifyRecordedWork(args);
       break;
     case 'verify-audit':
       verifyAudit(args);

@@ -1,7 +1,27 @@
 import { fresh, lookupSite, publicPolicy } from './policy.js';
 import { publicIncident } from './incidents.js';
+import { resolveWorkContext } from './context.js';
+import { publicWorkModes, workModesRow, publicWindow } from './work.js';
 
-function coverageRow(row, policy, now, open) {
+function contextView(context) {
+  if (!context) {
+    return null;
+  }
+  return {
+    windowCode: context.windowCode,
+    mode: context.mode,
+    modePolicyRevision: context.modePolicyRevision,
+    certainty: context.certainty,
+    state: context.state,
+    startAt: context.startAt,
+    endAt: context.endAt,
+    missingEvidence: context.missing,
+    ambiguous: context.ambiguous,
+    modeThresholds: context.modeThresholds,
+  };
+}
+
+function coverageRow(row, policy, now, open, workContext) {
   const latest = row.observed_at === null ? null : {
     epoch: row.reading_epoch,
     sequence: row.sequence,
@@ -26,6 +46,7 @@ function coverageRow(row, policy, now, open) {
     pending: row.pending,
     status,
     latest,
+    workContext: contextView(workContext),
     openIncidents: open.map(publicIncident),
   };
 }
@@ -46,14 +67,32 @@ export function siteStatus(q, site, now) {
       SELECT * FROM incidents WHERE site = ? AND closed_at IS NULL ORDER BY id`, site)) {
       groups.get(incident.gateway).push(incident);
     }
-    const gateways = rows.map((row) => coverageRow(row, policy, now, groups.get(row.id)));
+    const gateways = rows.map((row) => {
+      const workContext = row.observed_at === null
+        ? null
+        : resolveWorkContext(q, policy, row.id, row.observed_at);
+      return coverageRow(row, policy, now, groups.get(row.id), workContext);
+    });
     const counts = { normal: 0, alert: 0, awaiting: 0, stale: 0, disabled: 0 };
     for (const gateway of gateways) {
       counts[gateway.status]++;
     }
     const complete = gateways.length > counts.disabled && counts.awaiting + counts.stale === 0;
     const status = counts.alert ? 'alert' : complete ? 'normal' : 'unknown';
-    return { site, evaluatedAt: now, policy: publicPolicy(policy), status, complete, counts, gateways };
+    const workWindows = q.all(
+      'SELECT * FROM work_windows WHERE site = ? ORDER BY created_at, code', site)
+      .map(publicWindow);
+    return {
+      site,
+      evaluatedAt: now,
+      policy: publicPolicy(policy),
+      workModes: publicWorkModes(workModesRow(q, site)),
+      workWindows,
+      status,
+      complete,
+      counts,
+      gateways,
+    };
   });
 }
 

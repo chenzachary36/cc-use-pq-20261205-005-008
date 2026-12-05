@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { requireThat } from '../errors.js';
 import { MAX_BATCH, signPacket } from './packet.js';
+import { signWorkReport } from './work.js';
 import { exact, list } from './shape.js';
 
 function signingKey(path) {
@@ -32,4 +33,22 @@ export function signOutbox(args) {
   const packets = list(document.packets, 'packets', 1, MAX_BATCH);
   const key = signingKey(values['private-key']);
   return { frames: packets.map((data) => signPacket(data, key)) };
+}
+
+export function signWorkOutbox(args) {
+  const { values } = parseArgs({
+    args,
+    options: {
+      input: { type: 'string' },
+      'private-key': { type: 'string' },
+    },
+  });
+  if (!values.input || !values['private-key']) {
+    throw new Error('--input and --private-key are required');
+  }
+  const document = JSON.parse(readFileSync(values.input, 'utf8'));
+  exact(document, ['reports'], 'work outbox');
+  const reports = list(document.reports, 'reports', 1, MAX_BATCH);
+  const key = signingKey(values['private-key']);
+  return { reports: reports.map((evidence) => signWorkReport(evidence, key)) };
 }
